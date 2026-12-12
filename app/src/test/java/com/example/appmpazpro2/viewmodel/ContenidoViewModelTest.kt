@@ -74,6 +74,181 @@ class ContenidoViewModelTest : StringSpec({
         }
     }
 
+
+    listOf(
+        "asignatura", "unidad", "objetivo", "tipo",
+        "titulo", "contenido", "pregunta"
+    ).forEach { campo ->
+        "validarFormulario rechaza solo $campo vacio" {
+            val repo = mockk<ContenidoRepository>(relaxed = true)
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+            val vm = ContenidoViewModel(
+                app, repo, storage, cargarAlIniciar = false
+            )
+
+            vm.cargarContenidoParaEditar(aprobadoLenguaje)
+
+            when (campo) {
+                "asignatura" -> vm.actualizarAsignatura("")
+                "unidad" -> vm.actualizarUnidad("")
+                "objetivo" -> vm.actualizarObjetivo("")
+                "tipo" -> vm.actualizarTipo("")
+                "titulo" -> vm.actualizarTitulo("")
+                "contenido" -> vm.actualizarContenido("")
+                "pregunta" -> vm.actualizarPregunta("")
+            }
+
+            vm.validarFormulario() shouldBe false
+
+            val errores = vm.errores.value
+            val camposConError = mapOf(
+                "asignatura" to errores.asignatura,
+                "unidad" to errores.unidad,
+                "objetivo" to errores.objetivo,
+                "tipo" to errores.tipo,
+                "titulo" to errores.titulo,
+                "contenido" to errores.contenido,
+                "pregunta" to errores.pregunta
+            ).filterValues { it != null }.keys
+
+            camposConError shouldBe setOf(campo)
+        }
+    }
+
+
+    "eliminarContenido informa cuando el servidor no confirma" {
+        runTest(dispatcher) {
+            val repo = mockk<ContenidoRepository>()
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+
+            every { storage.obtenerContenidos() } returns flowOf(emptyList())
+            coEvery { repo.obtenerContenidos() } returns
+                    listOf(aprobadoLenguaje, pendienteMatematica)
+            coEvery { repo.eliminarContenido(2) } returns false
+
+            val vm = ContenidoViewModel(
+                app, repo, storage, cargarAlIniciar = true
+            )
+            advanceUntilIdle()
+
+            vm.eliminarContenido(2, RolUsuario.UTP)
+            advanceUntilIdle()
+
+            vm.contenidos.value shouldBe listOf(aprobadoLenguaje)
+            vm.mensajeSincronizacion.value shouldBe
+                    "El servidor no confirmo la eliminacion del contenido #2"
+
+            coVerify(exactly = 1) { repo.eliminarContenido(2) }
+            coVerify {
+                storage.guardarContenidos(listOf(aprobadoLenguaje))
+            }
+        }
+    }
+
+
+    "editarContenido conserva cambios locales cuando falla el backend sin mensaje" {
+        runTest(dispatcher) {
+            val repo = mockk<ContenidoRepository>()
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+
+            every { storage.obtenerContenidos() } returns flowOf(emptyList())
+            coEvery { repo.obtenerContenidos() } returns listOf(aprobadoLenguaje)
+            coEvery { repo.actualizarContenido(1, any()) } throws RuntimeException()
+
+            val vm = ContenidoViewModel(
+                app, repo, storage, cargarAlIniciar = true
+            )
+            advanceUntilIdle()
+
+            vm.cargarContenidoParaEditar(aprobadoLenguaje)
+            vm.actualizarTitulo("Titulo editado sin conexion")
+
+            vm.editarContenido(RolUsuario.DOCENTE) shouldBe true
+            advanceUntilIdle()
+
+            val esperado = aprobadoLenguaje.copy(
+                titulo = "Titulo editado sin conexion",
+                estado = EstadoContenido.PENDIENTE
+            )
+
+            vm.contenidos.value shouldBe listOf(esperado)
+            vm.mensajeSincronizacion.value shouldBe
+                    "Actualizado localmente (PUT pendiente: sin conexion)"
+
+            coVerify(exactly = 1) {
+                repo.actualizarContenido(1, esperado)
+            }
+            coVerify {
+                storage.guardarContenidos(listOf(esperado))
+            }
+        }
+    }
+
+    "eliminarContenido conserva eliminacion local cuando falla el backend sin mensaje" {
+        runTest(dispatcher) {
+            val repo = mockk<ContenidoRepository>()
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+
+            every { storage.obtenerContenidos() } returns flowOf(emptyList())
+            coEvery { repo.obtenerContenidos() } returns
+                    listOf(aprobadoLenguaje, pendienteMatematica)
+            coEvery { repo.eliminarContenido(2) } throws RuntimeException()
+
+            val vm = ContenidoViewModel(
+                app, repo, storage, cargarAlIniciar = true
+            )
+            advanceUntilIdle()
+
+            vm.eliminarContenido(2, RolUsuario.UTP)
+            advanceUntilIdle()
+
+            vm.contenidos.value shouldBe listOf(aprobadoLenguaje)
+            vm.mensajeSincronizacion.value shouldBe
+                    "Eliminado localmente (DELETE pendiente: sin conexion)"
+
+            coVerify(exactly = 1) {
+                repo.eliminarContenido(2)
+            }
+            coVerify {
+                storage.guardarContenidos(listOf(aprobadoLenguaje))
+            }
+        }
+    }
+
+    "aprobarContenido conserva aprobacion local cuando falla el backend sin mensaje" {
+        runTest(dispatcher) {
+            val repo = mockk<ContenidoRepository>()
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+
+            every { storage.obtenerContenidos() } returns flowOf(emptyList())
+            coEvery { repo.obtenerContenidos() } returns listOf(pendienteMatematica)
+            coEvery { repo.actualizarContenido(2, any()) } throws RuntimeException()
+
+            val vm = ContenidoViewModel(
+                app, repo, storage, cargarAlIniciar = true
+            )
+            advanceUntilIdle()
+
+            vm.aprobarContenido(2, RolUsuario.UTP) shouldBe true
+            advanceUntilIdle()
+
+            val esperado = pendienteMatematica.copy(
+                estado = EstadoContenido.APROBADO
+            )
+
+            vm.contenidos.value shouldBe listOf(esperado)
+            vm.mensajeSincronizacion.value shouldBe
+                    "Estado guardado localmente (PUT pendiente: sin conexion)"
+
+            coVerify(exactly = 1) {
+                repo.actualizarContenido(2, esperado)
+            }
+            coVerify {
+                storage.guardarContenidos(listOf(esperado))
+            }
+        }
+    }
+
     "cargarContenidosIniciales mantiene respaldo local cuando falla el backend" {
         runTest(dispatcher) {
             val repo = mockk<ContenidoRepository>()
@@ -259,6 +434,80 @@ class ContenidoViewModelTest : StringSpec({
             vm.contenidosVisibles(RolUsuario.DOCENTE, asignatura = "Lenguaje", unidad = "Unidad 1", objetivo = "OA 5") shouldHaveSize 1
             vm.contenidosVisibles(null) shouldHaveSize 0
             vm.contenidosPendientes() shouldHaveSize 1
+        }
+    }
+
+    "Contenido oculto desaparece para estudiantes y vuelve al reactivarlo" {
+        runTest(dispatcher) {
+
+            // Simulamos el repositorio y almacenamiento
+            val repo = mockk<ContenidoRepository>()
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+
+            every {
+                storage.obtenerContenidos()
+            } returns flowOf(emptyList())
+
+            coEvery {
+                repo.obtenerContenidos()
+            } returns listOf(aprobadoLenguaje)
+
+            coEvery {
+                repo.actualizarContenido(any(), any())
+            } answers { secondArg() }
+
+            val vm = ContenidoViewModel(
+                app,
+                repo,
+                storage,
+                cargarAlIniciar = true
+            )
+
+            advanceUntilIdle()
+
+            // 1. El estudiante puede ver el contenido aprobado
+            vm.contenidosVisibles(
+                RolUsuario.ESTUDIANTE
+            ) shouldHaveSize 1
+
+            // 2. UTP deshabilita el contenido
+            vm.ocultarContenido(
+                1,
+                RolUsuario.UTP
+            ) shouldBe true
+
+            advanceUntilIdle()
+
+            // 3. El contenido queda oculto
+            vm.contenidoPorId(1)?.estado shouldBe
+                    EstadoContenido.OCULTO
+
+            // 4. El estudiante ya no puede verlo
+            vm.contenidosVisibles(
+                RolUsuario.ESTUDIANTE
+            ) shouldHaveSize 0
+
+            // 5. UTP reactiva el contenido
+            vm.reactivarContenido(
+                1,
+                RolUsuario.UTP
+            )
+
+            advanceUntilIdle()
+
+            // 6. El contenido vuelve a estar aprobado
+            vm.contenidoPorId(1)?.estado shouldBe
+                    EstadoContenido.APROBADO
+
+            // 7. El estudiante puede volver a verlo
+            vm.contenidosVisibles(
+                RolUsuario.ESTUDIANTE
+            ) shouldHaveSize 1
+
+            // 8. Se realizaron las dos actualizaciones
+            coVerify(exactly = 2) {
+                repo.actualizarContenido(1, any())
+            }
         }
     }
 })

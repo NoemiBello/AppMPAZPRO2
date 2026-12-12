@@ -56,6 +56,45 @@ class ProgresoViewModelTest : StringSpec({
         }
     }
 
+
+    "los intentos son independientes y las respuestas corregidas no quedan pendientes" {
+        runTest(dispatcher) {
+            val storage = mockk<ContenidoLocalStorage>(relaxed = true)
+            val vm = ProgresoViewModel(
+                app, storage, cargarAlIniciar = false
+            )
+
+            repeat(3) { intento ->
+                vm.actualizarRespuesta("Respuesta $intento")
+                vm.registrarRespuesta(10) shouldBe true
+            }
+
+            vm.puedeResponder(10) shouldBe false
+            vm.puedeResponder(20) shouldBe true
+
+            vm.actualizarRespuesta("Respuesta de otra actividad")
+            vm.registrarRespuesta(20) shouldBe true
+
+            vm.intentosUsados(10) shouldBe 3
+            vm.intentosUsados(20) shouldBe 1
+            vm.intentosRestantes(20) shouldBe 2
+
+            vm.respuestasDeContenido(10).map { it.id } shouldBe
+                    listOf(1, 2, 3)
+            vm.respuestasDeContenido(20).map { it.id } shouldBe
+                    listOf(4)
+
+            vm.marcarCorrecta(1, RolUsuario.DOCENTE) shouldBe true
+            advanceUntilIdle()
+
+            vm.respuestasPendientes().map { it.id } shouldBe
+                    listOf(2, 3, 4)
+            vm.obtenerRespuestasPendientes().map { it.id } shouldBe
+                    listOf(2, 3, 4)
+        }
+    }
+
+
     "marcarCorrecta y marcarIncorrecta validan rol y recalculan porcentaje de progreso" {
         runTest(dispatcher) {
             val storage = mockk<ContenidoLocalStorage>(relaxed = true)
